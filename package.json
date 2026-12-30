@@ -1,6 +1,6 @@
 {
   "name": "verwise",
-  "version": "3.0.0+3",
+  "version": "3.1.0+4",
   "description": "AI-powered CLI to recommend semantic version bumps from local git diffs",
   "type": "module",
   "bin": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "link-cli": "npm link",
-    "test": "node --check bin/verwise.js && node --check src/*.js && node --check src/ai/*.js"
+    "test": "node --check bin/verwise.js && node --check src/*.js && node --check src/ai/*.js && node --test"
   },
   "repository": {
     "type": "git",

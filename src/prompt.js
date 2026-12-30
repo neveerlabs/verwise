@@ -1,5 +1,4 @@
-export function buildPrompt({ metadata, files, diff }) {
-  const system = `You are a semantic versioning and commit-message assistant.
+const FINAL_RULES = `You are a semantic versioning and commit-message assistant.
 Analyze only the supplied repository metadata and diff.
 Respond with exactly one JSON object and no Markdown, code fences, or commentary.
 Use this exact schema:
@@ -19,6 +18,8 @@ Rules:
 - commit_message must be a clear Conventional Commit message matching the changes.
 - Never invent changes not visible in the diff.`;
 
+export function buildPrompt({ metadata, files, diff }) {
+  const system = FINAL_RULES;
   const user = `Repository metadata:
 ${JSON.stringify(metadata, null, 2)}
 
@@ -27,6 +28,51 @@ ${files.length ? files.map((file) => `- ${file}`).join("\n") : "(none)"}
 
 Git diff:
 ${diff || "(empty)"}`;
+
+  return { system, user };
+}
+
+export function buildChunkPrompt({ metadata, chunkFiles, chunkDiff }) {
+  const system = `You are a code-change analysis assistant.
+Analyze only the supplied repository metadata and diff chunk.
+Respond with exactly one JSON object and no Markdown, code fences, or commentary.
+Use this exact schema:
+{"files":["..."],"summary":"...","breaking":false,"features":[],"fixes":[],"notes":[]}
+Rules:
+- files, summary, features, fixes, and notes must contain only facts visible in this chunk.
+- breaking must be true only for a clear breaking change.
+- summary and every array item MUST be written in English ONLY.
+- Keep the summary and array items concise.
+- Do not output Chinese, Russian, Indonesian, or any other non-English language.
+- Never invent changes not visible in the diff chunk.`;
+
+  const user = `Repository metadata:
+${JSON.stringify(metadata, null, 2)}
+
+Files in this chunk:
+${chunkFiles.map((file) => `- ${file}`).join("\n")}
+
+Diff chunk:
+${chunkDiff}`;
+
+  return { system, user };
+}
+
+export function buildReducePrompt({ metadata, diffStat, files, summaries }) {
+  const system = FINAL_RULES;
+  const user = `Repository metadata:
+${JSON.stringify(metadata, null, 2)}
+
+Diff statistics:
+${diffStat || "(none)"}
+
+Changed files:
+${files.map((file) => `- ${file}`).join("\n")}
+
+Chunk analyses:
+${JSON.stringify(summaries, null, 2)}
+
+Produce the final semantic version bump and commit message using every chunk analysis above.`;
 
   return { system, user };
 }

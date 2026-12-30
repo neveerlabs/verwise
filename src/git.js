@@ -14,12 +14,19 @@ const NOISE_PATTERNS = [
   /\.(?:png|jpe?g|gif|webp|ico|svg|woff2?|ttf|eot|zip|tar|gz|7z|exe|dll|so|dylib|pdf)$/i,
   /\.(?:min\.(?:js|css)|map)$/i,
 ];
-const MAX_DIFF_CHARS = 40_000;
-
+const BINARY_EXTENSIONS = new Set([
+  ".bin",
+  ".dat",
+  ".o",
+  ".class",
+  ".wasm",
+  ".sqlite",
+  ".db",
+]);
 function git(root, args) {
   return execFileSync("git", ["-C", root, ...args], {
     encoding: "utf8",
-    maxBuffer: 10 * 1024 * 1024,
+    maxBuffer: 100 * 1024 * 1024,
   }).trimEnd();
 }
 
@@ -35,7 +42,13 @@ export function resolveGitRoot(targetPath) {
 export function isNoiseFile(file) {
   const normalized = file.replaceAll("\\", "/");
   const base = path.posix.basename(normalized);
-  return NOISE_NAMES.has(base) || NOISE_PATTERNS.some((pattern) => pattern.test(normalized));
+  return NOISE_NAMES.has(base)
+    || isBinaryFile(normalized)
+    || NOISE_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+function isBinaryFile(file) {
+  return BINARY_EXTENSIONS.has(path.posix.extname(file).toLowerCase());
 }
 
 function ignoredFiles(root, files) {
@@ -54,12 +67,6 @@ function ignoredFiles(root, files) {
   throw new Error(result.stderr.trim() || "Could not evaluate .gitignore rules");
 }
 
-function truncateDiff(diff) {
-  if (diff.length <= MAX_DIFF_CHARS) return diff;
-  const marker = "\n\n... [diff truncated after 40,000 characters] ...\n";
-  return `${diff.slice(0, MAX_DIFF_CHARS - marker.length)}${marker}`;
-}
-
 function diffFiles(diff) {
   const files = new Set();
   for (const line of diff.split("\n")) {
@@ -69,6 +76,18 @@ function diffFiles(diff) {
     }
   }
   return [...files];
+}
+
+function buildSections(diff) {
+  return diff
+    .split(/(?=diff --git )/)
+    .map((section) => section.trim())
+    .filter(Boolean)
+    .map((patch) => {
+      const match = patch.match(/^diff --git (?:a\/.+) (?:b\/([^\n]+))/);
+      return match ? { file: match[1], patch } : null;
+    })
+    .filter(Boolean);
 }
 
 export function collectGitContext(root, staged = false) {
@@ -88,13 +107,23 @@ export function collectGitContext(root, staged = false) {
   const ignored = ignoredFiles(root, candidateFiles);
   const untrackedFiles = untracked.filter((file) => !isNoiseFile(file) && !ignored.has(file));
   const untrackedPatches = [];
+  const skippedUntrackedFiles = untracked
+    .filter((file) => isBinaryFile(file) && !ignored.has(file))
+    .map((file) => `${file} (binary-looking)`);
 
   for (const file of untrackedFiles) {
     const absolute = path.join(root, file);
     try {
-      const size = statSync(absolute).size;
-      if (size > 500_000) continue;
+      const stat = statSync(absolute);
+      if (stat.size > 500 * 1024) {
+        skippedUntrackedFiles.push(`${file} (>500KB)`);
+        continue;
+      }
       const content = readFileSync(absolute, "utf8");
+      if (content.includes("\0")) {
+        skippedUntrackedFiles.push(`${file} (binary-looking)`);
+        continue;
+      }
       const patch = content
         .split("\n")
         .map((line) => `+${line}`)
@@ -107,23 +136,33 @@ export function collectGitContext(root, staged = false) {
   }
 
   const combined = [diff, ...untrackedPatches].filter(Boolean).join("\n");
-  const filtered = combined
-    .split(/(?=diff --git )/)
-    .filter((section) => {
-      const match = section.match(/^diff --git (?:a\/.+) (?:b\/([^\n]+))/);
-      return !match || (!isNoiseFile(match[1]) && !ignored.has(match[1]));
-    })
-    .join("");
+  const sections = buildSections(combined).filter(
+    (section) => !isNoiseFile(section.file) && !ignored.has(section.file),
+  );
+  const fullDiff = sections.map((section) => section.patch).join("\n");
   const files = new Set([
     ...diffFiles(diff).filter((file) => !isNoiseFile(file) && !ignored.has(file)),
     ...untrackedFiles,
   ]);
-  const context = truncateDiff(filtered);
+
+  const diffStat = [
+    hasHead
+      ? git(root, staged ? ["diff", "--cached", "--stat", "--"] : ["diff", "HEAD", "--stat", "--"])
+      : `${git(root, ["diff", "--cached", "--stat", "--"])}\n${git(root, ["diff", "--stat", "--"])}`,
+    untrackedFiles.length
+      ? `${untrackedFiles.length} untracked file(s):\n${untrackedFiles.map((file) => ` ${file}`).join("\n")}`
+      : "",
+    skippedUntrackedFiles.length
+      ? `${skippedUntrackedFiles.length} untracked file(s) skipped:\n${skippedUntrackedFiles.map((file) => ` ${file}`).join("\n")}`
+      : "",
+  ].filter(Boolean).join("\n");
 
   return {
-    diff: context,
+    diff: fullDiff,
+    sections,
     files: [...files],
     untrackedFiles,
+    diffStat,
   };
 }
 

@@ -2,10 +2,11 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { collectGitContext, resolveGitRoot, getCommitCount } from "./git.js";
 import { bumpVersion, readVersion, writeVersion } from "./version.js";
-import { buildPrompt } from "./prompt.js";
 import { loadConfig } from "./config.js";
 import { createAI } from "./ai/index.js";
 import { formatRecommendation } from "./formatter.js";
+import { analyzeDiff } from "./analyzer.js";
+import { createProgress } from "./progress.js";
 
 function sanitizeCommitMessage(value) {
   if (typeof value !== "string") return "";
@@ -60,41 +61,58 @@ function currentBranch(root) {
 }
 
 export async function run(options) {
+  const progress = createProgress();
   const target = options.target ?? process.cwd();
   const root = resolveGitRoot(target);
-  const context = collectGitContext(root, options.staged);
+  progress.start("Collecting diff...");
+  try {
+    const context = collectGitContext(root, options.staged);
 
-  if (!context.diff.trim()) {
-    console.log("No changes to analyze.");
-    return;
+    if (!context.diff.trim()) {
+      progress.done();
+      console.log("No changes to analyze.");
+      return;
+    }
+
+    progress.update("Loading version configuration...");
+    const versionInfo = readVersion(root, options.file);
+    const config = loadConfig(options);
+    const ai = createAI(config);
+    const threshold = Number.parseInt(process.env.VERWISE_CHUNK_THRESHOLD ?? "", 10) || 100_000;
+    const chunkSize = Number.parseInt(process.env.VERWISE_CHUNK_SIZE ?? "", 10) || 35_000;
+    const analysis = await analyzeDiff({
+      ai,
+      metadata: repoMetadata(root),
+      context,
+      parseFinal: parseAIResult,
+      threshold,
+      chunkSize,
+      progress,
+    });
+    const result = analysis.result;
+    progress.update("Computing version...");
+    const bumped = bumpVersion(versionInfo.parsed, result.bump);
+    const build = versionInfo.parsed.build
+      ? Number.parseInt(versionInfo.parsed.build, 10) + 1
+      : getCommitCount(root) + 1;
+    if (!Number.isFinite(build)) throw new Error("Existing build number is not numeric");
+
+    const recommendation = `v${bumped}+${build}`;
+    if (options.apply) {
+      writeVersion(versionInfo, `${bumped}+${build}`);
+    }
+
+    progress.stop();
+    if (analysis.multiPass) console.log(`Analyzed in ${analysis.chunkCount} chunks.`);
+    console.log(formatRecommendation({
+      recommendation,
+      bump: result.bump,
+      confidence: result.confidence,
+      commitMessage: result.commit_message,
+      reasons: result.reasons,
+      appliedFile: options.apply ? path.relative(root, versionInfo.file) : null,
+    }));
+  } finally {
+    progress.done();
   }
-
-  const versionInfo = readVersion(root, options.file);
-  const config = loadConfig(options);
-  const ai = createAI(config);
-  const prompt = buildPrompt({
-    metadata: repoMetadata(root),
-    files: context.files,
-    diff: context.diff,
-  });
-  const result = parseAIResult(await ai.complete(prompt));
-  const bumped = bumpVersion(versionInfo.parsed, result.bump);
-  const build = versionInfo.parsed.build
-    ? Number.parseInt(versionInfo.parsed.build, 10) + 1
-    : getCommitCount(root) + 1;
-  if (!Number.isFinite(build)) throw new Error("Existing build number is not numeric");
-
-  const recommendation = `v${bumped}+${build}`;
-  if (options.apply) {
-    writeVersion(versionInfo, `${bumped}+${build}`);
-  }
-
-  console.log(formatRecommendation({
-    recommendation,
-    bump: result.bump,
-    confidence: result.confidence,
-    commitMessage: result.commit_message,
-    reasons: result.reasons,
-    appliedFile: options.apply ? path.relative(root, versionInfo.file) : null,
-  }));
 }
