@@ -64,6 +64,7 @@ OLLAMA_BASE_URL
 VERWISE_CHUNK_THRESHOLD
 VERWISE_CHUNK_SIZE
 VERWISE_CHUNK_CONCURRENCY
+VERWISE_SKIP_UPDATE_CHECK
 ```
 
 CLI values take precedence over environment variables, followed by `~/.verwise.json`.
@@ -94,6 +95,7 @@ verwise <target-repo-path> [options]
 | `--model <name>` | Override the provider model |
 | `--file <path>` | Select a version file relative to the target repository or an absolute path |
 | `--concurrency <n>` | Set the maximum parallel chunk analyses |
+| `--update` | Run the verwise self-update flow directly |
 | `-h, --help` | Show CLI help |
 
 Examples:
@@ -106,6 +108,7 @@ verwise /path/to/repository --concurrency 5 --apply
 verwise /path/to/repository --file package.json --apply
 verwise C:\path\to\repository
 verwise . --apply
+verwise --update
 ```
 
 ## How It Works

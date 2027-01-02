@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { run } from "../src/runner.js";
+import { checkForUpdate } from "../src/update-check.js";
 
 const usage = `Usage: verwise <target-repo-path> [options]
 
@@ -11,6 +12,7 @@ Options:
   --model <name>    Model name
   --concurrency <n> Maximum parallel chunk analyses
   --file <path>     Version file (relative to target repo or absolute)
+  --update          Update verwise now
   -h, --help        Show help`;
 
 function parseArgs(argv) {
@@ -26,6 +28,7 @@ function parseArgs(argv) {
     else if (arg.startsWith("--model=")) options.model = arg.slice("--model=".length);
     else if (arg.startsWith("--concurrency=")) options.chunkConcurrency = arg.slice("--concurrency=".length);
     else if (arg.startsWith("--file=")) options.file = arg.slice("--file=".length);
+    else if (arg === "--update") options.update = true;
     else if (arg === "--provider" || arg === "--model" || arg === "--file") {
       const value = argv[++i];
       if (!value) throw new Error(`Missing value for ${arg}`);
@@ -51,6 +54,11 @@ try {
   if (options.help) {
     console.log(usage);
   } else {
+    const updateResult = await checkForUpdate({
+      cwd: process.cwd(),
+      forceUpdate: options.update,
+    });
+    if (updateResult.updateSucceeded) process.exit(0);
     await run(options);
   }
 } catch (error) {
