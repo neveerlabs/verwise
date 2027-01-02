@@ -47,7 +47,8 @@ Create `~/.verwise.json` as needed:
   "openaiApiKey": "...",
   "anthropicApiKey": "...",
   "geminiApiKey": "...",
-  "chunkConcurrency": 3
+  "chunkConcurrency": 3,
+  "chunkDelayMs": 300
 }
 ```
 
@@ -64,6 +65,7 @@ OLLAMA_BASE_URL
 VERWISE_CHUNK_THRESHOLD
 VERWISE_CHUNK_SIZE
 VERWISE_CHUNK_CONCURRENCY
+VERWISE_CHUNK_DELAY_MS
 VERWISE_SKIP_UPDATE_CHECK
 ```
 
@@ -79,7 +81,7 @@ Provider default models:
 | Gemini | `gemini-3-flash-preview` |
 | Ollama | `llama3` |
 
-Defaults: chunk threshold `100000`, chunk size `35000`, and chunk concurrency `3`.
+Defaults: chunk threshold `100000`, chunk size `35000`, chunk concurrency `3`, and chunk delay `300` ms.
 
 ## Usage
 
@@ -95,6 +97,7 @@ verwise <target-repo-path> [options]
 | `--model <name>` | Override the provider model |
 | `--file <path>` | Select a version file relative to the target repository or an absolute path |
 | `--concurrency <n>` | Set the maximum parallel chunk analyses |
+| `--since-tag [ref]` | Analyze the accumulated diff since a tag/ref (alias: `--from-tag`) |
 | `--update` | Run the verwise self-update flow directly |
 | `-h, --help` | Show CLI help |
 
@@ -106,6 +109,8 @@ verwise /path/to/repository --staged
 verwise /path/to/repository --provider openai --model gpt-4o
 verwise /path/to/repository --concurrency 5 --apply
 verwise /path/to/repository --file package.json --apply
+verwise . --since-tag
+verwise . --from-tag v3.0.0
 verwise C:\path\to\repository
 verwise . --apply
 verwise --update

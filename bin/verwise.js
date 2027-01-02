@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { run } from "../src/runner.js";
 import { checkForUpdate } from "../src/update-check.js";
 
@@ -12,10 +14,11 @@ Options:
   --model <name>    Model name
   --concurrency <n> Maximum parallel chunk analyses
   --file <path>     Version file (relative to target repo or absolute)
+  --since-tag [ref] Analyze the accumulated diff since a tag/ref (alias: --from-tag)
   --update          Update verwise now
   -h, --help        Show help`;
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const options = {};
   const positionals = [];
 
@@ -28,6 +31,13 @@ function parseArgs(argv) {
     else if (arg.startsWith("--model=")) options.model = arg.slice("--model=".length);
     else if (arg.startsWith("--concurrency=")) options.chunkConcurrency = arg.slice("--concurrency=".length);
     else if (arg.startsWith("--file=")) options.file = arg.slice("--file=".length);
+    else if (arg.startsWith("--since-tag=")) options.sinceTag = arg.slice("--since-tag=".length) || true;
+    else if (arg.startsWith("--from-tag=")) options.sinceTag = arg.slice("--from-tag=".length) || true;
+    else if (arg === "--since-tag" || arg === "--from-tag") {
+      const next = argv[i + 1];
+      options.sinceTag = next && !next.startsWith("-") ? next : true;
+      if (options.sinceTag !== true) i += 1;
+    }
     else if (arg === "--update") options.update = true;
     else if (arg === "--provider" || arg === "--model" || arg === "--file") {
       const value = argv[++i];
@@ -45,23 +55,33 @@ function parseArgs(argv) {
   }
 
   if (positionals.length > 1) throw new Error("Only one target repository path may be provided");
+  if (options.staged && options.sinceTag) {
+    throw new Error("--staged cannot be combined with --since-tag/--from-tag");
+  }
   options.target = positionals[0];
   return options;
 }
 
-try {
-  const options = parseArgs(process.argv.slice(2));
-  if (options.help) {
-    console.log(usage);
-  } else {
-    const updateResult = await checkForUpdate({
-      cwd: process.cwd(),
-      forceUpdate: options.update,
-    });
-    if (updateResult.updateSucceeded) process.exit(0);
-    await run(options);
+async function main() {
+  try {
+    const options = parseArgs(process.argv.slice(2));
+    if (options.help) {
+      console.log(usage);
+    } else {
+      const updateResult = await checkForUpdate({
+        cwd: process.cwd(),
+        forceUpdate: options.update,
+      });
+      if (updateResult.updateSucceeded) process.exit(0);
+      await run(options);
+    }
+  } catch (error) {
+    console.error(`verwise: ${error.message}`);
+    process.exitCode = 1;
   }
-} catch (error) {
-  console.error(`verwise: ${error.message}`);
-  process.exitCode = 1;
+}
+
+if (process.argv[1]
+  && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main();
 }

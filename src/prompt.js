@@ -18,9 +18,22 @@ Rules:
 - commit_message must be a clear Conventional Commit message matching the changes.
 - Never invent changes not visible in the diff.`;
 
-export function buildPrompt({ metadata, files, diff }) {
+function historyContext(history, includeCommits = true) {
+  if (!history) return "";
+  const commits = includeCommits
+    ? `Commits in range:
+${history.commits || "(none)"}
+`
+    : "";
+  return `Mode: history-aware accumulated diff since tag ${history.sinceTag} (includes uncommitted local changes)
+${commits}Treat the entire supplied diff/log range as ONE unified update. Do not count or emit one recommendation per commit. Provide detailed reasons summarizing the accumulated changes.
+
+`;
+}
+
+export function buildPrompt({ metadata, files, diff, history }) {
   const system = FINAL_RULES;
-  const user = `Repository metadata:
+  const user = `${historyContext(history)}Repository metadata:
 ${JSON.stringify(metadata, null, 2)}
 
 Changed files:
@@ -32,7 +45,7 @@ ${diff || "(empty)"}`;
   return { system, user };
 }
 
-export function buildChunkPrompt({ metadata, chunkFiles, chunkDiff }) {
+export function buildChunkPrompt({ metadata, chunkFiles, chunkDiff, history }) {
   const system = `You are a code-change analysis assistant.
 Analyze only the supplied repository metadata and diff chunk.
 Respond with exactly one JSON object and no Markdown, code fences, or commentary.
@@ -46,7 +59,7 @@ Rules:
 - Do not output Chinese, Russian, Indonesian, or any other non-English language.
 - Never invent changes not visible in the diff chunk.`;
 
-  const user = `Repository metadata:
+  const user = `${historyContext(history, false)}Repository metadata:
 ${JSON.stringify(metadata, null, 2)}
 
 Files in this chunk:
@@ -58,9 +71,9 @@ ${chunkDiff}`;
   return { system, user };
 }
 
-export function buildReducePrompt({ metadata, diffStat, files, summaries }) {
+export function buildReducePrompt({ metadata, diffStat, files, summaries, history }) {
   const system = FINAL_RULES;
-  const user = `Repository metadata:
+  const user = `${historyContext(history)}Repository metadata:
 ${JSON.stringify(metadata, null, 2)}
 
 Diff statistics:

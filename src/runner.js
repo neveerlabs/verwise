@@ -1,6 +1,11 @@
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { collectGitContext, resolveGitRoot, getCommitCount } from "./git.js";
+import {
+  collectGitContext,
+  collectHistoryContext,
+  resolveGitRoot,
+  getCommitCount,
+} from "./git.js";
 import { bumpVersion, readVersion, writeVersion } from "./version.js";
 import { loadConfig } from "./config.js";
 import { createAI } from "./ai/index.js";
@@ -64,9 +69,13 @@ export async function run(options) {
   const progress = createProgress();
   const target = options.target ?? process.cwd();
   const root = resolveGitRoot(target);
-  progress.start("Collecting diff...");
+  progress.start(options.sinceTag
+    ? (options.sinceTag === true ? "Collecting history diff..." : `Collecting history since ${options.sinceTag}...`)
+    : "Collecting diff...");
   try {
-    const context = collectGitContext(root, options.staged);
+    const context = options.sinceTag
+      ? collectHistoryContext(root, options.sinceTag)
+      : collectGitContext(root, options.staged);
 
     if (!context.diff.trim()) {
       progress.done();
@@ -85,6 +94,11 @@ export async function run(options) {
     const concurrency = Number.isInteger(parsedConcurrency) && parsedConcurrency > 0
       ? parsedConcurrency
       : 3;
+    const configuredChunkDelay = config.chunkDelayMs;
+    const parsedChunkDelay = Number(configuredChunkDelay);
+    const chunkDelayMs = Number.isInteger(parsedChunkDelay) && parsedChunkDelay >= 0
+      ? parsedChunkDelay
+      : 300;
     const analysis = await analyzeDiff({
       ai,
       metadata: repoMetadata(root),
@@ -93,7 +107,11 @@ export async function run(options) {
       threshold,
       chunkSize,
       concurrency,
+      chunkDelayMs,
       progress,
+      history: options.sinceTag
+        ? { sinceTag: context.sinceTag, commits: context.commits }
+        : undefined,
     });
     const result = analysis.result;
     progress.update("Computing version...");

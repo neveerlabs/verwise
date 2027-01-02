@@ -200,3 +200,77 @@ test("failed chunk calls are retried before parallel workers continue", async ()
   assert.equal(analysis.multiPass, true);
   assert.equal(attempts, analysis.chunkCount + 1);
 });
+
+test("rate-limited chunks back off, retry, and preserve order", async () => {
+  const files = ["a.txt", "b.txt", "c.txt", "d.txt"];
+  const sections = files.map((file) => ({
+    file,
+    patch: `diff --git a/${file} b/${file}
+--- a/${file}
++++ b/${file}
+@@ -1 +1 @@
+-old
++${"x".repeat(700)}`,
+  }));
+  let mapAttempts = 0;
+  let backoffCalls = 0;
+  const reducedFiles = [];
+
+  const ai = {
+    async complete(prompt) {
+      if (prompt.user.includes("Chunk analyses:")) {
+        const summaries = JSON.parse(prompt.user.split("Chunk analyses:\n")[1].split("\n\nProduce")[0]);
+        reducedFiles.push(...summaries.map((summary) => summary.files[0]));
+        return JSON.stringify({
+          bump: "patch",
+          confidence: 100,
+          reasons: ["Rate-limited chunk retry succeeded."],
+          commit_message: "fix(core): retry chunks",
+        });
+      }
+
+      mapAttempts += 1;
+      if (mapAttempts === 1) {
+        const error = new Error("rate limit exceeded");
+        error.status = 429;
+        error.retryAfter = "0";
+        throw error;
+      }
+      const chunkFile = prompt.user.match(/Files in this chunk:\n- (.+)/)?.[1];
+      return JSON.stringify({
+        files: [chunkFile],
+        summary: `Analyzed ${chunkFile}`,
+        breaking: false,
+        features: [],
+        fixes: [],
+        notes: [],
+      });
+    },
+  };
+
+  const analysis = await analyzeDiff({
+    ai,
+    metadata: { repository: "demo" },
+    context: {
+      diff: sections.map((section) => section.patch).join("\n"),
+      sections,
+      files,
+      diffStat: "4 files changed",
+      untrackedFiles: [],
+    },
+    parseFinal: (raw) => JSON.parse(raw),
+    threshold: 1,
+    chunkSize: 1000,
+    concurrency: 2,
+    chunkDelayMs: 0,
+    retryBaseMs: 1,
+    sleepImpl: async (ms) => {
+      if (ms > 0) backoffCalls += 1;
+    },
+  });
+
+  assert.equal(analysis.chunkCount, 4);
+  assert.equal(mapAttempts, 5);
+  assert.equal(backoffCalls, 1);
+  assert.deepEqual(reducedFiles, files);
+});

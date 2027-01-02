@@ -28,7 +28,12 @@ export class AnthropicAdapter {
       }
       throw error;
     }
-    if (!response.ok) throw new Error(`AI request failed (${response.status}): ${await response.text()}`);
+    if (!response.ok) {
+      const error = new Error(`AI request failed (${response.status}): ${await response.text()}`);
+      error.status = response.status;
+      error.retryAfter = response.headers.get("retry-after");
+      throw error;
+    }
     const data = await response.json();
     return data.content?.map((block) => block.text ?? "").join("");
   }

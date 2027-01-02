@@ -3,6 +3,42 @@ import { buildPrompt, buildChunkPrompt, buildReducePrompt } from "./prompt.js";
 const DEFAULT_THRESHOLD = 100_000;
 const DEFAULT_CHUNK_SIZE = 35_000;
 const DEFAULT_CONCURRENT_CHUNKS = 3;
+const DEFAULT_CHUNK_DELAY_MS = 300;
+const DEFAULT_RETRY_BASE_MS = 1000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isTransientError(error) {
+  const message = error?.message?.toLowerCase() ?? "";
+  return error?.status === 429
+    || error?.status === 503
+    || message.includes("rate limit")
+    || message.includes("too many requests")
+    || message.includes("service unavailable");
+}
+
+function retryDelay(error, attempt, baseMs) {
+  const backoff = baseMs * (2 ** (attempt - 1));
+  const retryAfter = Number.parseFloat(error?.retryAfter);
+  return Number.isFinite(retryAfter) && retryAfter > 0
+    ? Math.max(backoff, retryAfter * 1000)
+    : backoff;
+}
+
+async function completeWithTransientRetry(ai, prompt, sleepImpl, retryBaseMs) {
+  let attempt = 1;
+  while (true) {
+    try {
+      return await ai.complete(prompt);
+    } catch (error) {
+      if (!isTransientError(error) || attempt >= 3) throw error;
+      await sleepImpl(retryDelay(error, attempt, retryBaseMs));
+      attempt += 1;
+    }
+  }
+}
 
 async function mapWithConcurrency(items, concurrency, worker) {
   const results = new Array(items.length);
@@ -112,36 +148,24 @@ function parseChunkResult(raw) {
   return result;
 }
 
-async function completeWithRetry(ai, prompt) {
+async function completeWithParseRetry(ai, prompt, parse, sleepImpl, retryBaseMs) {
   try {
-    return await ai.complete(prompt);
+    return parse(await completeWithTransientRetry(ai, prompt, sleepImpl, retryBaseMs));
   } catch (error) {
     try {
-      return await ai.complete(prompt);
+      return parse(await completeWithTransientRetry(ai, prompt, sleepImpl, retryBaseMs));
     } catch {
       throw error;
     }
   }
 }
 
-async function completeWithParseRetry(ai, prompt, parse) {
+async function analyzeChunkWithRetry(ai, prompt, sleepImpl, retryBaseMs) {
   try {
-    return parse(await ai.complete(prompt));
+    return parseChunkResult(await completeWithTransientRetry(ai, prompt, sleepImpl, retryBaseMs));
   } catch (error) {
     try {
-      return parse(await ai.complete(prompt));
-    } catch {
-      throw error;
-    }
-  }
-}
-
-async function analyzeChunkWithRetry(ai, prompt) {
-  try {
-    return parseChunkResult(await ai.complete(prompt));
-  } catch (error) {
-    try {
-      return parseChunkResult(await ai.complete(prompt));
+      return parseChunkResult(await completeWithTransientRetry(ai, prompt, sleepImpl, retryBaseMs));
     } catch {
       throw error;
     }
@@ -156,12 +180,16 @@ export async function analyzeDiff({
   threshold = DEFAULT_THRESHOLD,
   chunkSize = DEFAULT_CHUNK_SIZE,
   concurrency = DEFAULT_CONCURRENT_CHUNKS,
+  chunkDelayMs = DEFAULT_CHUNK_DELAY_MS,
+  retryBaseMs = DEFAULT_RETRY_BASE_MS,
+  sleepImpl = sleep,
   progress,
+  history,
 }) {
   if (context.diff.length <= threshold) {
     progress?.start("Calling AI (single-pass)...");
-    const prompt = buildPrompt({ metadata, files: context.files, diff: context.diff });
-    const result = parseFinal(await ai.complete(prompt));
+    const prompt = buildPrompt({ metadata, files: context.files, diff: context.diff, history });
+    const result = await completeWithParseRetry(ai, prompt, parseFinal, sleepImpl, retryBaseMs);
     return { result, chunkCount: 1, multiPass: false };
   }
 
@@ -174,8 +202,10 @@ export async function analyzeDiff({
       metadata,
       chunkFiles: chunk.files,
       chunkDiff: chunk.diff,
+      history,
     });
-    const summary = await analyzeChunkWithRetry(ai, prompt);
+    await sleepImpl(chunkDelayMs);
+    const summary = await analyzeChunkWithRetry(ai, prompt, sleepImpl, retryBaseMs);
     completedChunks += 1;
     progress?.update(`Analyzed chunk ${completedChunks}/${chunks.length}...`);
     return summary;
@@ -186,9 +216,10 @@ export async function analyzeDiff({
     diffStat: context.diffStat,
     files: context.files,
     summaries,
+    history,
   });
   progress?.update("Reducing final analysis...");
-  const reduced = await completeWithParseRetry(ai, reducePrompt, parseFinal);
+  const reduced = await completeWithParseRetry(ai, reducePrompt, parseFinal, sleepImpl, retryBaseMs);
   return {
     result: reduced,
     chunkCount: chunks.length,

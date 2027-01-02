@@ -1,6 +1,6 @@
 {
   "name": "verwise",
-  "version": "3.4.0+7",
+  "version": "3.5.0+9",
   "description": "AI-powered CLI to recommend semantic version bumps from local git diffs",
   "type": "module",
   "bin": {

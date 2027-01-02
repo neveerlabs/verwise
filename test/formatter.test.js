@@ -5,7 +5,7 @@ import { formatRecommendation } from "../src/formatter.js";
 test("formatter uses minimal plain layout and does not truncate commit messages", () => {
   const commit = "feat(core): support large diffs via chunking and add progress indicator";
   const output = formatRecommendation({
-    recommendation: "v3.4.0+7",
+    recommendation: "v3.5.0+9",
     bump: "minor",
     confidence: 95,
     commitMessage: commit,
@@ -14,7 +14,7 @@ test("formatter uses minimal plain layout and does not truncate commit messages"
     enabled: false,
   });
 
-  assert.equal(output, `verwise v3.4.0+7 (minor, confidence 95%)
+  assert.equal(output, `verwise v3.5.0+9 (minor, confidence 95%)
 
 Suggested commit:
   ${commit}
