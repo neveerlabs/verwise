@@ -9,6 +9,7 @@ Options:
   --apply           Write the recommended version to the detected version file
   --provider <name> AI provider: deepseek, openai, anthropic, gemini, ollama
   --model <name>    Model name
+  --concurrency <n> Maximum parallel chunk analyses
   --file <path>     Version file (relative to target repo or absolute)
   -h, --help        Show help`;
 
@@ -23,11 +24,16 @@ function parseArgs(argv) {
     else if (arg === "--apply") options.apply = true;
     else if (arg.startsWith("--provider=")) options.provider = arg.slice("--provider=".length);
     else if (arg.startsWith("--model=")) options.model = arg.slice("--model=".length);
+    else if (arg.startsWith("--concurrency=")) options.chunkConcurrency = arg.slice("--concurrency=".length);
     else if (arg.startsWith("--file=")) options.file = arg.slice("--file=".length);
     else if (arg === "--provider" || arg === "--model" || arg === "--file") {
       const value = argv[++i];
       if (!value) throw new Error(`Missing value for ${arg}`);
       options[arg.slice(2)] = value;
+    } else if (arg === "--concurrency") {
+      const value = argv[++i];
+      if (!value) throw new Error(`Missing value for ${arg}`);
+      options.chunkConcurrency = value;
     } else if (arg.startsWith("-")) {
       throw new Error(`Unknown option: ${arg}`);
     } else {

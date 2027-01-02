@@ -16,6 +16,7 @@ export function loadConfig(cli = {}) {
   return {
     provider: cli.provider ?? env.VERWISE_PROVIDER ?? file.provider ?? "deepseek",
     model: cli.model ?? env.VERWISE_MODEL ?? file.model,
+    chunkConcurrency: cli.chunkConcurrency ?? env.VERWISE_CHUNK_CONCURRENCY ?? file.chunkConcurrency,
     deepseekApiKey: env.DEEPSEEK_API_KEY ?? file.deepseekApiKey,
     openaiApiKey: env.OPENAI_API_KEY ?? file.openaiApiKey,
     anthropicApiKey: env.ANTHROPIC_API_KEY ?? file.anthropicApiKey,

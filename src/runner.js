@@ -80,6 +80,11 @@ export async function run(options) {
     const ai = createAI(config);
     const threshold = Number.parseInt(process.env.VERWISE_CHUNK_THRESHOLD ?? "", 10) || 100_000;
     const chunkSize = Number.parseInt(process.env.VERWISE_CHUNK_SIZE ?? "", 10) || 35_000;
+    const configuredConcurrency = options.chunkConcurrency ?? config.chunkConcurrency;
+    const parsedConcurrency = Number(configuredConcurrency);
+    const concurrency = Number.isInteger(parsedConcurrency) && parsedConcurrency > 0
+      ? parsedConcurrency
+      : 3;
     const analysis = await analyzeDiff({
       ai,
       metadata: repoMetadata(root),
@@ -87,6 +92,7 @@ export async function run(options) {
       parseFinal: parseAIResult,
       threshold,
       chunkSize,
+      concurrency,
       progress,
     });
     const result = analysis.result;

@@ -2,6 +2,26 @@ import { buildPrompt, buildChunkPrompt, buildReducePrompt } from "./prompt.js";
 
 const DEFAULT_THRESHOLD = 100_000;
 const DEFAULT_CHUNK_SIZE = 35_000;
+const DEFAULT_CONCURRENT_CHUNKS = 3;
+
+async function mapWithConcurrency(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  async function runWorker() {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await worker(items[index], index);
+    }
+  }
+
+  await Promise.all(Array.from(
+    { length: Math.min(concurrency, items.length) },
+    () => runWorker(),
+  ));
+  return results;
+}
 
 function splitPatchByLines(patch, limit) {
   if (patch.length <= limit) return [patch];
@@ -135,6 +155,7 @@ export async function analyzeDiff({
   parseFinal,
   threshold = DEFAULT_THRESHOLD,
   chunkSize = DEFAULT_CHUNK_SIZE,
+  concurrency = DEFAULT_CONCURRENT_CHUNKS,
   progress,
 }) {
   if (context.diff.length <= threshold) {
@@ -147,16 +168,18 @@ export async function analyzeDiff({
   const chunks = buildChunks(context.sections, chunkSize);
   if (chunks.length === 0) throw new Error("Diff is large but no analyzable sections were found");
 
-  const summaries = [];
-  for (const [index, chunk] of chunks.entries()) {
-    progress?.update(`Analyzing chunk ${index + 1}/${chunks.length}...`);
+  let completedChunks = 0;
+  const summaries = await mapWithConcurrency(chunks, concurrency, async (chunk) => {
     const prompt = buildChunkPrompt({
       metadata,
       chunkFiles: chunk.files,
       chunkDiff: chunk.diff,
     });
-    summaries.push(await analyzeChunkWithRetry(ai, prompt));
-  }
+    const summary = await analyzeChunkWithRetry(ai, prompt);
+    completedChunks += 1;
+    progress?.update(`Analyzed chunk ${completedChunks}/${chunks.length}...`);
+    return summary;
+  });
 
   const reducePrompt = buildReducePrompt({
     metadata,
