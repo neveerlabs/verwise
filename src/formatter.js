@@ -48,3 +48,34 @@ export function formatRecommendation({
 
   return lines.join("\n");
 }
+
+export function formatReleaseRecommendation({
+  recommendation,
+  bump,
+  confidence,
+  title,
+  reasons,
+  appliedFile,
+  enabled = colorEnabled(),
+}) {
+  const releaseTitle = sanitizeCommitMessage(title);
+  const reasonLines = reasons.length
+    ? reasons.map((reason) => `- ${reason}`).join("\n")
+    : "- No reasons provided.";
+  const lines = [
+    style(`verwise ${recommendation} (${bump}, confidence ${confidence}%)`, BOLD, enabled),
+    "",
+    "title:",
+    `  ${style(releaseTitle, BOLD, enabled)}`,
+    "",
+    "Release notes:",
+    style(reasonLines, `${DIM}${GRAY}`, enabled),
+  ];
+
+  if (appliedFile) {
+    lines.push("");
+    lines.push(`Applied to: ${appliedFile}`);
+  }
+
+  return lines.join("\n");
+}

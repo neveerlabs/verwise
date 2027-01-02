@@ -9,7 +9,7 @@ import {
 import { bumpVersion, readVersion, writeVersion } from "./version.js";
 import { loadConfig } from "./config.js";
 import { createAI } from "./ai/index.js";
-import { formatRecommendation } from "./formatter.js";
+import { formatRecommendation, formatReleaseRecommendation } from "./formatter.js";
 import { analyzeDiff } from "./analyzer.js";
 import { createProgress } from "./progress.js";
 
@@ -45,6 +45,29 @@ export function parseAIResult(raw) {
     return result;
   } catch {
     throw new Error("AI response was not valid strict JSON");
+  }
+}
+
+export function parseReleaseResult(raw) {
+  if (!raw) throw new Error("AI returned an empty release response");
+  const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  try {
+    const result = JSON.parse(cleaned);
+    if (!["major", "minor", "patch"].includes(result.bump)) throw new Error("invalid bump");
+    if (!Number.isInteger(result.confidence) || result.confidence < 0 || result.confidence > 100) {
+      throw new Error("invalid confidence");
+    }
+    if (!Array.isArray(result.reasons) || !result.reasons.every((reason) => typeof reason === "string")) {
+      throw new Error("invalid reasons");
+    }
+    const title = typeof result.title === "string"
+      ? result.title.split(/\r?\n/)[0].replace(/\s+/g, " ").trim()
+      : "";
+    if (!title) throw new Error("invalid title");
+    result.title = title;
+    return result;
+  } catch {
+    throw new Error("AI response was not valid strict release JSON");
   }
 }
 
@@ -103,7 +126,7 @@ export async function run(options) {
       ai,
       metadata: repoMetadata(root),
       context,
-      parseFinal: parseAIResult,
+      parseFinal: options.sinceTag ? parseReleaseResult : parseAIResult,
       threshold,
       chunkSize,
       concurrency,
@@ -128,14 +151,24 @@ export async function run(options) {
 
     progress.stop();
     if (analysis.multiPass) console.log(`Analyzed in ${analysis.chunkCount} chunks.`);
-    console.log(formatRecommendation({
-      recommendation,
-      bump: result.bump,
-      confidence: result.confidence,
-      commitMessage: result.commit_message,
-      reasons: result.reasons,
-      appliedFile: options.apply ? path.relative(root, versionInfo.file) : null,
-    }));
+    const appliedFile = options.apply ? path.relative(root, versionInfo.file) : null;
+    console.log(options.sinceTag
+      ? formatReleaseRecommendation({
+        recommendation,
+        bump: result.bump,
+        confidence: result.confidence,
+        title: result.title,
+        reasons: result.reasons,
+        appliedFile,
+      })
+      : formatRecommendation({
+        recommendation,
+        bump: result.bump,
+        confidence: result.confidence,
+        commitMessage: result.commit_message,
+        reasons: result.reasons,
+        appliedFile,
+      }));
   } finally {
     progress.done();
   }

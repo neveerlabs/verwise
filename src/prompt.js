@@ -18,6 +18,23 @@ Rules:
 - commit_message must be a clear Conventional Commit message matching the changes.
 - Never invent changes not visible in the diff.`;
 
+const RELEASE_FINAL_RULES = `You are a semantic versioning and release-summary assistant.
+Analyze only the supplied repository metadata and accumulated diff/log range.
+Respond with exactly one JSON object and no Markdown, code fences, or commentary.
+Use this exact schema:
+{"bump":"major|minor|patch","confidence":85,"title":"concise release title","reasons":["detailed change item","..."]}
+Rules:
+- bump must be major, minor, or patch.
+- confidence must be an integer from 0 to 100.
+- title must be a single-line English title representing the recommended release/update scope, without a Conventional Commit prefix.
+- reasons must contain detailed, specific English release notes derived from the supplied net diff and commit log.
+- Name concrete changed modules, features, and fixes visible in the diff; avoid vague generic statements.
+- Prefer 5-12 specific items when enough changes exist.
+- Treat the entire range since the tag plus local uncommitted changes as ONE unified release.
+- Do not include or require commit_message.
+- Do not emit one recommendation per commit.
+- Never invent changes not visible in the supplied diff/log range.`;
+
 function historyContext(history, includeCommits = true) {
   if (!history) return "";
   const commits = includeCommits
@@ -32,7 +49,7 @@ ${commits}Treat the entire supplied diff/log range as ONE unified update. Do not
 }
 
 export function buildPrompt({ metadata, files, diff, history }) {
-  const system = FINAL_RULES;
+  const system = history ? RELEASE_FINAL_RULES : FINAL_RULES;
   const user = `${historyContext(history)}Repository metadata:
 ${JSON.stringify(metadata, null, 2)}
 
@@ -72,7 +89,10 @@ ${chunkDiff}`;
 }
 
 export function buildReducePrompt({ metadata, diffStat, files, summaries, history }) {
-  const system = FINAL_RULES;
+  const system = history ? RELEASE_FINAL_RULES : FINAL_RULES;
+  const finalInstruction = history
+    ? "Produce the final semantic version bump and release title using every chunk analysis above."
+    : "Produce the final semantic version bump and commit message using every chunk analysis above.";
   const user = `${historyContext(history)}Repository metadata:
 ${JSON.stringify(metadata, null, 2)}
 
@@ -85,7 +105,7 @@ ${files.map((file) => `- ${file}`).join("\n")}
 Chunk analyses:
 ${JSON.stringify(summaries, null, 2)}
 
-Produce the final semantic version bump and commit message using every chunk analysis above.`;
+${finalInstruction}`;
 
   return { system, user };
 }
